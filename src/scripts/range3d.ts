@@ -7,6 +7,7 @@
  * on a map SPREAD times the scale, so they read in one view.
  */
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import range from "../data/range.json";
 import shapes from "../data/range-terrain.json";
 
@@ -39,6 +40,12 @@ export interface Peak {
   routes: RangeRoute[];
   marks: { id: string; name: string; pos: THREE.Vector3; bearing: number }[];
   pickable: THREE.Mesh[];
+}
+
+/** A tube along a curve with rounded ends, so it never shows its hollow inside up close. */
+export function capsule(curve: THREE.Curve<THREE.Vector3>, segments: number, radius: number) {
+  const cap = (t: number) => new THREE.SphereGeometry(radius, 8, 6).translate(...curve.getPointAt(t).toArray());
+  return mergeGeometries([new THREE.TubeGeometry(curve, segments, radius, 6), cap(0), cap(1)]);
 }
 
 const bearingOf = (x: number, z: number) => (THREE.MathUtils.radToDeg(Math.atan2(x, -z)) + 360) % 360;
@@ -122,7 +129,7 @@ export async function buildRange(d: RangeDeps): Promise<Peak[]> {
       const line = new THREE.MeshBasicMaterial({ transparent: true, color: d.lineColor });
       const ink = new THREE.MeshBasicMaterial({ transparent: true, color: d.inkColor, side: THREE.BackSide });
       const n = r.points.length * 3;
-      const meshes = [new THREE.Mesh(new THREE.TubeGeometry(curve, n, 0.034, 6), line), new THREE.Mesh(new THREE.TubeGeometry(curve, n, 0.058, 6), ink)];
+      const meshes = [new THREE.Mesh(capsule(curve, n, 0.034), line), new THREE.Mesh(capsule(curve, n, 0.058), ink)];
       for (const m of meshes) { m.userData.route = r.id; pickable.push(m); extras.add(m); }
       const focus = curve.getPointAt(0.55), label = curve.getPointAt(0.45);
       return { id: r.id, line, ink, meshes, focus: world(focus), bearing: bearingOf(focus.x, focus.z), label: world(label) };

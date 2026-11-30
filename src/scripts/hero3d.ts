@@ -23,7 +23,7 @@ import features from "../data/hero-features.json";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { landmarkIcons, type LandmarkShape } from "../data/landmarkShapes";
 import { buildLandmark } from "./landmark-models";
-import type { Peak } from "./range3d";
+import { capsule, type Peak } from "./range3d";
 import type { Region } from "./region3d";
 
 const EXAG = 1.8; // vertical exaggeration
@@ -369,16 +369,29 @@ export async function mountHero(
       ink: new THREE.MeshBasicMaterial({ side: THREE.BackSide, transparent: true }),
       focus: curve.getPointAt(0.45),
     };
-    const [dash, gap] = r.kind === "reopened" ? [0.22, 0.15] : r.kind === "standard" ? [0.07, 0.14] : [len, 0];
-    for (let t = 0; t < len; t += dash + gap) {
-      const a = t / len, b = Math.min((t + dash) / len, 1);
-      const seg = new THREE.CatmullRomCurve3(Array.from({ length: 12 }, (_, i) => curve.getPointAt(a + ((b - a) * i) / 11)));
-      const segs = Math.max(4, Math.round(((b - a) * len) / 0.06));
-      const line = new THREE.Mesh(new THREE.TubeGeometry(seg, segs, 0.03, 6), obj.line);
-      const ink = new THREE.Mesh(new THREE.TubeGeometry(seg, segs, 0.052, 6), obj.ink);
+    // solid (first ascents), dashed (reopened) or dotted (standard); every piece has closed, rounded ends
+    const add = (lineGeo: THREE.BufferGeometry, inkGeo: THREE.BufferGeometry) => {
+      const line = new THREE.Mesh(lineGeo, obj.line), ink = new THREE.Mesh(inkGeo, obj.ink);
       line.userData.route = ink.userData.route = r.id;
       obj.meshes.push(line, ink);
       hood.add(line, ink);
+    };
+    if (r.kind === "standard") {
+      const dots: THREE.BufferGeometry[] = [], rims: THREE.BufferGeometry[] = [];
+      for (let t = 0; t <= len; t += 0.16) {
+        const at = curve.getPointAt(t / len).toArray();
+        dots.push(new THREE.SphereGeometry(0.036, 10, 8).translate(...at));
+        rims.push(new THREE.SphereGeometry(0.058, 10, 8).translate(...at));
+      }
+      add(mergeGeometries(dots), mergeGeometries(rims));
+    } else {
+      const [dash, gap] = r.kind === "reopened" ? [0.2, 0.17] : [len, 0];
+      for (let t = 0; t < len; t += dash + gap) {
+        const a = t / len, b = Math.min((t + dash) / len, 1);
+        const seg = new THREE.CatmullRomCurve3(Array.from({ length: 12 }, (_, i) => curve.getPointAt(a + ((b - a) * i) / 11)));
+        const segs = Math.max(4, Math.round(((b - a) * len) / 0.06));
+        add(capsule(seg, segs, 0.03), capsule(seg, segs, 0.052));
+      }
     }
     routeObjs.set(r.id, obj);
     const el = document.createElement("button");
@@ -1448,6 +1461,19 @@ export async function mountHero(
   applyPalette();
   frame();
   requestAnimationFrame(() => container.classList.add("ready"));
+
+  // Fetch and build the other mountains once the page has settled, so zooming out to them doesn't
+  // wait on the download (it still loads on demand if the reader gets there first, or on Save-Data).
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (!saveData) {
+    const preload = () => {
+      const go = () => void loadRange().catch(() => {}); // a failed preload is retried on demand
+      if ("requestIdleCallback" in window) requestIdleCallback(go, { timeout: 3000 });
+      else setTimeout(go, 500);
+    };
+    if (document.readyState === "complete") preload();
+    else addEventListener("load", preload, { once: true });
+  }
   return controller;
 }
 
